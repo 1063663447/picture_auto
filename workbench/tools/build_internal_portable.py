@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WB = ROOT / 'workbench'
-VERSION = '9.6.40'
+VERSION = '9.6.41'
 
 
 def sha(path: Path) -> str:

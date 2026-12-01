@@ -201,7 +201,11 @@ def main() -> int:
     roles4 = prompts.enforce_subject_rule(prompts.MASTER_EFFECT_CLAUSE, derived4.subject).removeprefix(prompts.NO_PERSON_CLAUSE).strip()
     check("small SWATCH" in derived4.prompt or roles4 in derived4.prompt,
           "跟随任务的提示词含「基准 + 色卡」分工", show)
-    check(derived4.subject != "garment" or derived4.prompt.startswith(prompts.NO_PERSON_CLAUSE), "只有衣服时禁人物规则优先于参考图角色", show)
+    # 9.6.41：派生色开头是 DERIVED_SILHOUETTE_AUTHORITY（要压过主体反推的「以原图为准」），
+    # 断主体规则前先剥掉这一层。
+    check(derived4.subject != "garment"
+          or prompts.strip_derived_authority(derived4.prompt).startswith(prompts.NO_PERSON_CLAUSE),
+          "只有衣服时禁人物规则优先于参考图角色", show)
     check("SWATCH of this colourway" in derived4.prompt,
           "写明第 2 张是面料色卡（只定颜色，不带版型）", show)
     asyncio.run(runner4.run())

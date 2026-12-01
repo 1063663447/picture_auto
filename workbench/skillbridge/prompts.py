@@ -630,6 +630,26 @@ def master_effect_clause(color: "ColorRef | None", override: bool | None = None)
     enabled = has_effect(color) if override is None else bool(override)
     return MASTER_EFFECT_CLAUSE if enabled else ""
 
+
+#: **派生色不许被原图拉回原版型**（9.6.41）。
+#: 实测（23 索罗娜短袖：原图是紧身罗纹 T，款式效果图是落肩宽松 T）：派生色的提示词里
+#: 主体反推那段仍然以「客户原图」优先，而改色任务又会把原图当成 IMAGE 3 附上，
+#: 结果基准色按款式重塑成落肩，派生色却又回了紧身版型 —— 同一款两个颜色成了两件衣服
+#: （轮廓重合度 花灰 vs 基准 0.35，花灰 vs 原图 0.94）。
+#: 这段必须**排在提示词最前面**，压过主体反推的开场白。
+DERIVED_SILHOUETTE_AUTHORITY = (
+    "SILHOUETTE AUTHORITY — HIGHEST PRIORITY: IMAGE 1 (the approved master) is the ONLY authority "
+    "for the garment itself. Copy its cut exactly, at the same proportions: shoulder line and "
+    "shoulder drop, sleeve length and sleeve shape, sleeve angle and opening, body width, hem "
+    "position and hem/cuff construction (plain folded edge vs rib band), neckline shape and "
+    "neckband, seam lines, pockets, drape, fabric weight and texture, print size and print "
+    "placement. Do not reshape it, do not slim or widen it, do not lengthen or shorten it, and do "
+    "not re-proportion it in any way. If an original upload is attached as a further image it is a "
+    "reference for artwork, lettering and material detail ONLY: never adopt its silhouette, fit or "
+    "proportions, never redraw IMAGE 1's garment toward that upload's shape, and never treat a "
+    "difference between them as something to fix. Only the fabric base colour changes."
+)
+
 #: Extra negative constraints the workbench adds on top of the skill's own list,
 #: all aimed at the most common failure: the model re-draws the printed artwork.
 NEGATIVE_ART_LOCK = (
@@ -790,12 +810,40 @@ WHITE_CLAUSE = (
 )
 
 
+#: **花灰色是混色纱，不是白**（9.6.41 客户：「花灰色生不出来，跟白色没区别」）。
+#: 23/01 的花灰色号是 #E0DFDD —— 亮度和白（#F0EFEE）只差一点，模型很容易直接画成白。
+#: 所以对它单独钉一句：明显比白灰一档、带深浅杂点的 heather melange。
+_HEATHER_WORDS = ("heather", "melange", "marled", "花灰", "麻灰", "混色灰")
+HEATHER_CLAUSE = (
+    " HEATHER GREY (MELANGE) — this colourway is HEATHER GREY, a marled knit, not a white and not a "
+    "flat solid grey: the garment reads clearly one step darker than the white colourway, and the "
+    "surface is made of mixed light and dark grey fibres (fine mottled flecks, a soft melange "
+    "speckle across the whole panel). Keep that heather texture visible under the lighting, with the "
+    "grey reading as a mid-light grey (roughly 200–215 out of 255 in the lit areas, clearly below the "
+    "white), neutral with no blue, cream or beige cast. Never render it as white, off-white or cream, "
+    "and never flatten the melange into a smooth uniform grey."
+)
+
+
+def _is_heather_colour(color: ColorRef | None) -> bool:
+    if color is None:
+        return False
+    text = f"{getattr(color, 'label', '') or ''} {getattr(color, 'name_zh', '') or ''}".lower()
+    return any(word in text for word in _HEATHER_WORDS)
+
+
 def is_white_colour(color: ColorRef | None) -> bool:
-    """这个颜色算不算「白色」（按 label / 中文名 / 色号亮度综合判断）。"""
+    """这个颜色算不算「白色」（按 label / 中文名 / 色号亮度综合判断）。
+
+    9.6.41：花灰/混色灰**不算白** —— 以前 #E0DFDD 的花灰被当成白色，注入了「纸白」条款，
+    结果花灰直接画成白（客户：跟白色没区别）。阈值也收紧到 min≥232 且三通道差≤10。
+    """
     if color is None:
         return False
     label = str(getattr(color, "label", "") or "").strip().lower()
     name = str(getattr(color, "name_zh", "") or "").strip()
+    if _is_heather_colour(color) or "灰" in name or "grey" in label or "gray" in label:
+        return False
     if label in {"white", "off-white"} or name in {"白色", "奶白色"}:
         return True
     digits = str(getattr(color, "hex", "") or "").strip().lstrip("#")
@@ -804,12 +852,16 @@ def is_white_colour(color: ColorRef | None) -> bool:
             r, g, b = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
         except ValueError:
             return False
-        return min(r, g, b) >= 205 and (max(r, g, b) - min(r, g, b)) <= 16
+        return min(r, g, b) >= 232 and (max(r, g, b) - min(r, g, b)) <= 10
     return False
 
 
 def white_clause(color: ColorRef | None) -> str:
     return WHITE_CLAUSE if is_white_colour(color) else ""
+
+
+def heather_clause(color: ColorRef | None) -> str:
+    return HEATHER_CLAUSE if _is_heather_colour(color) else ""
 
 
 #: 版型描述自带冠词（"a long-sleeve t-shirt …"），模板里又写了 a/an →
@@ -967,14 +1019,38 @@ def _person_subject_text(text: str) -> str:
     return " ".join(out.split())
 
 
+def strip_derived_authority(text: str) -> str:
+    """去掉派生色提示词最前面那行版型权威（边界检查 / 回归工具用）。
+
+    这行是故意排在主体反推之前的，所以任何「提示词必须以主体规则开头」的断言都得先
+    把它剥掉再看 —— 见 `enforce_subject_rule` / `enforce_composition_rule`。
+    """
+    out = (text or "").strip()
+    if out.startswith(DERIVED_SILHOUETTE_AUTHORITY):
+        out = out[len(DERIVED_SILHOUETTE_AUTHORITY):].strip()
+    return out
+
+
 def enforce_subject_rule(prompt: str, subject: str = "") -> str:
-    """Enforce the selected output subject above all saved/reference contracts."""
+    """Enforce the selected output subject above all saved/reference contracts.
+
+    9.6.41：派生色开头的 `DERIVED_SILHOUETTE_AUTHORITY` 必须留在最前面（它压的是
+    主体反推里「以客户原图为准」那段），所以这里和 `enforce_composition_rule` 一样把它
+    当透明的开头 —— 函数对已经带这行的提示词仍然幂等（runner 边界会再跑一遍）。
+    """
     kind = str(subject or "").strip().lower()
+    out = " ".join((prompt or "").split())
+    lead = ""
+    if out.startswith(DERIVED_SILHOUETTE_AUTHORITY):
+        lead = DERIVED_SILHOUETTE_AUTHORITY
+        out = out[len(lead):].strip()
     if kind == "garment":
-        return tidy_articles(NO_PERSON_CLAUSE + " " + _garment_subject_text(prompt))
-    if kind == "person":
-        return tidy_articles(PERSON_CLAUSE + " " + _person_subject_text(prompt))
-    return tidy_articles(SUBJECT_CLAUSE + " " + _person_subject_text(prompt))
+        body = tidy_articles(NO_PERSON_CLAUSE + " " + _garment_subject_text(out))
+    elif kind == "person":
+        body = tidy_articles(PERSON_CLAUSE + " " + _person_subject_text(out))
+    else:
+        body = tidy_articles(SUBJECT_CLAUSE + " " + _person_subject_text(out))
+    return " ".join(part for part in (lead, body) if part)
 
 
 def enforce_subject_negative(negative: str, subject: str = "") -> str:
@@ -989,8 +1065,17 @@ def enforce_subject_negative(negative: str, subject: str = "") -> str:
 
 
 def enforce_composition_rule(prompt: str) -> str:
-    """Idempotent canvas lock, placed after the selected subject output rule."""
+    """Idempotent canvas lock, placed after the selected subject output rule.
+
+    9.6.41：派生色的 `DERIVED_SILHOUETTE_AUTHORITY` 是故意排在主体反推之前的（它是
+    压过「以客户原图为准」的唯一办法），所以这里把它当透明的开头：原样留在最前面，
+    剩下的部分照旧加画布锁 —— 这样整个函数仍然是幂等的。
+    """
     out = " ".join((prompt or "").split())
+    lead = ""
+    if out.startswith(DERIVED_SILHOUETTE_AUTHORITY):
+        lead = DERIVED_SILHOUETTE_AUTHORITY
+        out = out[len(lead):].strip()
     if NO_PERSON_CLAUSE in out or _LEGACY_NO_PERSON_CLAUSE in out:
         out = enforce_subject_rule(out, "garment")
     elif PERSON_CLAUSE in out:
@@ -1000,8 +1085,11 @@ def enforce_composition_rule(prompt: str) -> str:
     for head in (NO_PERSON_CLAUSE, PERSON_CLAUSE, SUBJECT_CLAUSE):
         if out.startswith(head):
             body = out[len(head):].strip()
-            return " ".join(part for part in (head, COMPOSITION_CLAUSE, body) if part)
-    return " ".join(part for part in (COMPOSITION_CLAUSE, out) if part)
+            out = " ".join(part for part in (head, COMPOSITION_CLAUSE, body) if part)
+            break
+    else:
+        out = " ".join(part for part in (COMPOSITION_CLAUSE, out) if part)
+    return " ".join(part for part in (lead, out) if part)
 
 
 #: **框选标注**：运营在基准图上画框标出「哪块要改」，并给每个框写了要求。
@@ -1329,6 +1417,7 @@ def build_single_pass(
         prompt,
         color_hint(color).strip(),
         white_clause(color),
+        heather_clause(color),
     ]
     effect_text = effect_clause(color, effect, getattr(garment, "fit", ""))
     if effect_text:
@@ -1404,6 +1493,9 @@ def build_recolor_only(
     if white_clause(color):
         # 白色单独钉一次「白就是白」（9.6.33：客户反馈浅色被画成灰色）
         base = base + white_clause(color)
+    if heather_clause(color):
+        # 花灰单独钉一次「是混色灰，不是白」（9.6.41）
+        base = base + heather_clause(color)
     effect_text = effect_clause(color, effect, getattr(garment, "fit", "") if garment else "")
     if effect_text:
         base = base + " " + effect_text
@@ -1829,6 +1921,8 @@ def build_master_recolor(
     if white_clause(color):
         # 派生色也钉一次：浅色最容易被环境光压成灰（9.6.33）
         base = base + white_clause(color)
+    if heather_clause(color):
+        base = base + heather_clause(color)
     if swatch:
         # 派生色改发面料色卡：形状只能看基准，色卡里没有任何衣服形状
         roles = SWATCH_CLAUSE
@@ -1838,7 +1932,9 @@ def build_master_recolor(
             roles = SILHOUETTE_LOCK_CLAUSE
     base = base + " " + roles
     base += " " + ARTWORK_TOPOLOGY_CLAUSE
-    return enforce_composition_rule(enforce_subject_rule(tidy_articles(base), subject))
+    body = enforce_subject_rule(tidy_articles(base), subject)
+    # 版型权威必须排在主体反推开场白之前（9.6.41：派生色被原图拉回原版型）
+    return enforce_composition_rule(DERIVED_SILHOUETTE_AUTHORITY + " " + body)
 
 
 def full_negative(

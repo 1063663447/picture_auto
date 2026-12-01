@@ -117,7 +117,10 @@ class PersonConsistencyChecks(unittest.TestCase):
         return bench
 
     def assert_person(self, request):
-        self.assertTrue(request.prompt.startswith(prompts.PERSON_CLAUSE))
+        # 9.6.41：派生色（build_master_recolor）故意以 DERIVED_SILHOUETTE_AUTHORITY 开头，
+        # 它必须先于主体反推，否则派生色会被客户原图拉回原版型。断言前剥掉这一层。
+        prompt = prompts.strip_derived_authority(request.prompt)
+        self.assertTrue(prompt.startswith(prompts.PERSON_CLAUSE))
         self.assertEqual(request.prompt.count(prompts.PERSON_CLAUSE), 1)
         self.assertIn(prompts.PRESERVE_CLAUSE, request.prompt)
         self.assertEqual(request.prompt.count(prompts.COMPOSITION_CLAUSE), 1)
@@ -156,7 +159,10 @@ class PersonConsistencyChecks(unittest.TestCase):
         return path
 
     def assert_auto(self, request):
-        self.assertTrue(request.prompt.startswith(prompts.SUBJECT_CLAUSE))
+        # 9.6.41：派生色以 DERIVED_SILHOUETTE_AUTHORITY 开头（要压过 SUBJECT_CLAUSE 里
+        # 「以客户原图为准」那段），断主体规则前先剥掉这一层。
+        prompt = prompts.strip_derived_authority(request.prompt)
+        self.assertTrue(prompt.startswith(prompts.SUBJECT_CLAUSE))
         self.assertEqual(request.prompt.count(prompts.SUBJECT_CLAUSE), 1)
         self.assertIn("NO skin, face or hands are visible", request.prompt)
         self.assertIn("original background", request.prompt)

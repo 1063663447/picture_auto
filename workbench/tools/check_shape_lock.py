@@ -146,8 +146,14 @@ def main() -> int:
         or roles_for(prompts.SILHOUETTE_LOCK_CLAUSE, tasks[1]) in derived_prompt,
         "派生任务的版型约束已注入（色卡/效果图/基准三选一）", show,
     )
+    def prompt_head(task):
+        """9.6.41：派生色以 DERIVED_SILHOUETTE_AUTHORITY 开头（要压过主体反推里
+        「以客户原图为准」那段，否则派生色被原图拉回原版型）。断了这层再看主体规则。"""
+        return prompts.strip_derived_authority(task.prompt)
+
     check(
-        all(t.subject != "garment" or t.prompt.startswith(prompts.NO_PERSON_CLAUSE) for t in tasks),
+        all(t.subject != "garment" or prompt_head(t).startswith(prompts.NO_PERSON_CLAUSE)
+            for t in tasks),
         "只有衣服任务以禁人物规则开头，仍保留双参考和版型约束", show,
     )
     check(

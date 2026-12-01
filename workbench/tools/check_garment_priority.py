@@ -140,6 +140,9 @@ class GarmentPriorityChecks(unittest.TestCase):
             self.assertNotIn(fragment, lower)
 
     def assert_garment_prompt(self, text: str):
+        # 9.6.41：派生色（build_master_recolor）故意以 DERIVED_SILHOUETTE_AUTHORITY 开头，
+        # 否则主体反推里「以客户原图为准」会把派生色拉回原版型。断言前剥掉这一层。
+        text = prompts.strip_derived_authority(text)
         self.assertTrue(text.startswith(prompts.NO_PERSON_CLAUSE))
         self.assertEqual(text.count(prompts.NO_PERSON_CLAUSE), 1)
         self.assert_no_person_lock_conflicts(text)

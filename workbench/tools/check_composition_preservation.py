@@ -162,6 +162,10 @@ class CompositionChecks(unittest.TestCase):
         return path.relative_to(runner.root).as_posix()
 
     def assert_composition(self, text, subject="garment"):
+        # 9.6.41：派生色提示词故意以 DERIVED_SILHOUETTE_AUTHORITY 开头（要压过主体反推
+        # 里「以客户原图为准」那段，否则派生色会被原图拉回原版型）。它不属于画布锁，
+        # 断言前先剥掉，其余不变 —— 画布锁仍然必须紧跟主体输出规则、且全函数幂等。
+        text = prompts.strip_derived_authority(text)
         self.assertEqual(text.count(prompts.COMPOSITION_CLAUSE), 1)
         self.assertIn("ALL original garment views and garments", text)
         self.assertIn("front AND back together", text)
